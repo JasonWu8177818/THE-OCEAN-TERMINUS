@@ -6,7 +6,8 @@
 
 ## 快速體驗
 
-直接以現代瀏覽器開啟根目錄下的 [THE_OCEAN_TERMINUS.html](THE_OCEAN_TERMINUS.html) 即可運行（單一完整離線檔，內嵌所有程式碼、著色器與 VRM 模型，無需本機伺服器或網路連線）。
+- **線上永久網址**：https://jasonwu8177818.github.io/THE-OCEAN-TERMINUS/ （由 GitHub Pages 自動部署）
+- **離線單檔體驗**：直接以現代瀏覽器開啟根目錄下的 [THE_OCEAN_TERMINUS.html](THE_OCEAN_TERMINUS.html) 即可運行（單一完整離線檔，內嵌所有程式碼、著色器與 VRM 模型，無需本機伺服器或網路連線）。
 
 ## 本機開發與打包
 
