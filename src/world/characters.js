@@ -472,7 +472,7 @@ export function createStationCharacters({ sharedUniforms }) {
         thighSurfaceOffset: 0.068,
         handInwardAngle: 0.14,
       });
-      setExpressionWeight(ritaData, 'happy', 0.35);
+      setExpressionWeight(ritaData, 'relaxed', 0.45);
       group.add(ritaData.root);
       chars.rita = ritaData;
     } catch (err) {
