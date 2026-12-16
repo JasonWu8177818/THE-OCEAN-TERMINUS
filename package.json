@@ -1,0 +1,16 @@
+{
+  "name": "the-ocean-terminus",
+  "version": "1.0.0",
+  "description": "海之終站 · THE OCEAN TERMINUS — Real-time 3D Japanese Anime Open-World Coastal Railway Scene (Single Offline HTML)",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "puppeteer-core": "^26.2.0"
+  }
+}

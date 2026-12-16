@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>海の終駅 · THE OCEAN TERMINUS</title>
+<style>
+/* __INLINE_CSS__ */
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="loader">
+  <div class="ld-inner">
+    <div class="ld-jp">海の終駅</div>
+    <div class="ld-en">THE OCEAN TERMINUS</div>
+    <div class="ld-bar"><i></i></div>
+    <div class="ld-msg">正在鋪設通往海平線的鐵道…</div>
+  </div>
+</div>
+
+<div id="ui">
+  <header id="title">
+    <div class="t-jp">海の終駅</div>
+    <div class="t-en">THE OCEAN TERMINUS</div>
+    <div class="t-line"></div>
+    <div class="t-atm" id="atmName">晴朗午後 · CLEAR AFTERNOON</div>
+  </header>
+
+  <div id="tools">
+    <button class="icon" id="btnSound" title="環境音效 (M)">♪</button>
+    <button class="icon" id="btnCapture" title="拍攝壁紙 (P)">◎</button>
+    <button class="icon" id="btnPhoto" title="攝影模式 (H)">▢</button>
+    <button class="icon" id="btnFull" title="全螢幕 (F)">⛶</button>
+  </div>
+
+  <nav id="dock">
+    <div class="grp" id="grpCam">
+      <span class="lab">鏡頭 CAMERA</span>
+      <div class="row">
+        <button data-cam="hero" class="on">主視覺</button>
+        <button data-cam="low">水下軌道</button>
+        <button data-cam="walk">月台漫步</button>
+        <button data-cam="pavilion">候車亭</button>
+        <button data-cam="follow">列車跟拍</button>
+        <button data-cam="cabin">車廂觀景</button>
+        <button data-cam="aerial">海天鳥瞰</button>
+        <button data-cam="cinema">電影巡禮</button>
+      </div>
+    </div>
+    <div class="sep"></div>
+    <div class="grp" id="grpAtm">
+      <span class="lab">氛圍 ATMOSPHERE</span>
+      <div class="row">
+        <button data-atm="afternoon" class="on">午後</button>
+        <button data-atm="sunset">黃昏</button>
+        <button data-atm="twilight">藍調</button>
+        <button data-atm="night">星夜</button>
+        <button data-atm="rain">微雨</button>
+        <button data-atm="auto" id="btnAuto">流轉</button>
+      </div>
+    </div>
+    <div class="sep"></div>
+    <div class="grp" id="grpTrain">
+      <span class="lab">列車 TRAIN</span>
+      <div class="row">
+        <button data-train="auto" class="on">自然運行</button>
+        <button data-train="summon">進站</button>
+        <button data-train="docked">停靠</button>
+      </div>
+    </div>
+  </nav>
+
+  <div id="hint">拖曳旋轉 · 滾輪縮放 · 右鍵平移 ｜ 月台漫步：WASD 移動、拖曳環視 ｜ H 隱藏介面</div>
+</div>
+
+<div id="webglError" style="display:none">此瀏覽器無法啟用 WebGL 2，請改用最新版 Chrome / Edge / Firefox。</div>
+
+<script type="text/plain" id="vrm-jason">__VRM_JASON_GZ_B64__</script>
+<script type="text/plain" id="vrm-rita">__VRM_RITA_GZ_B64__</script>
+<script>
+// __INLINE_JS__
+</script>
+</body>
+</html>
