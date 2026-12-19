@@ -882,6 +882,247 @@ export function buildCoastalStation({ textures, sharedUniforms, causticsStrength
   group.add(cafeLight);
   stationLights.push({ light: cafeLight, baseIntensity: 18 });
 
+  // =========================================================================
+  // 5. 依 ref_station.jpg 精雕日式候車站立面附加細節
+  //    (不更動既有 PLATFORM_Y / pavBase / bench1，確保兩位 VRM 人物零穿模)
+  // =========================================================================
+  const stationDetailGroup = new THREE.Group();
+  stationDetailGroup.name = 'StationRefDetails';
+  group.add(stationDetailGroup);
+
+  const hydrangeaMat = new THREE.MeshStandardMaterial({
+    map: textures.hydrangeaMap || textures.blossomClusterMap,
+    alphaTest: 0.34,
+    side: THREE.DoubleSide,
+    roughness: 0.65,
+  });
+  enhanceAnimeMaterial(hydrangeaMat, sharedUniforms, { foliageSSS: true, sssColor: '#b5d8ff' });
+
+  const wildflowerMat = new THREE.MeshStandardMaterial({
+    map: textures.wildflowerClusterMap || textures.coastalGrassMap,
+    alphaTest: 0.34,
+    side: THREE.DoubleSide,
+    roughness: 0.65,
+  });
+  enhanceAnimeMaterial(wildflowerMat, sharedUniforms, { foliageSSS: true, sssColor: '#fff2b2' });
+
+  function addCrossedFlowerPatch(parent, x, y, z, scale, mat) {
+    const fg = new THREE.PlaneGeometry(0.42 * scale, 0.38 * scale);
+    for (let i = 0; i < 2; i++) {
+      const m = new THREE.Mesh(fg, mat);
+      m.position.set(x, y + 0.16 * scale, z);
+      m.rotation.y = (i * Math.PI) / 2 + 0.35;
+      parent.add(m);
+    }
+  }
+
+  // (a) 前後山牆木造框架（虹樑、立束、斜木）與立體雕花木懸魚 (Gegyo)
+  for (const endSign of [-1, 1]) {
+    const gz = PAV_CZ + endSign * (PAV_LEN * 0.5 + 0.08);
+    const beamY = PLATFORM_Y + WALL_H + 0.04;
+    const kouryo = new THREE.Mesh(new THREE.BoxGeometry(PAV_W + 0.06, 0.14, 0.10), darkTimberMat);
+    kouryo.position.set(PAV_CX, beamY, gz);
+    const upperBeam = new THREE.Mesh(new THREE.BoxGeometry(PAV_W * 0.56, 0.11, 0.09), darkTimberMat);
+    upperBeam.position.set(PAV_CX, beamY + 0.54, gz);
+    const tsuka = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.18, 0.10), darkTimberMat);
+    tsuka.position.set(PAV_CX, beamY + 0.60, gz);
+    stationDetailGroup.add(kouryo, upperBeam, tsuka);
+
+    // 三葉形雕花木懸魚 (Gegyo)
+    const gegyoZ = PAV_CZ + endSign * (ROOF_TOTAL_Z * 0.5 - 0.14);
+    const gegyoY = ROOF_RIDGE_Y - 0.24;
+    const gCenter = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.06, 6).rotateX(Math.PI / 2), warmCedarMat);
+    gCenter.position.set(PAV_CX, gegyoY, gegyoZ);
+    const gDrop = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 6).rotateZ(Math.PI), warmCedarMat);
+    gDrop.position.set(PAV_CX, gegyoY - 0.18, gegyoZ);
+    const gLeft = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.10, 0.055, 6).rotateX(Math.PI / 2), warmCedarMat);
+    gLeft.position.set(PAV_CX - 0.18, gegyoY - 0.04, gegyoZ);
+    const gRight = gLeft.clone();
+    gRight.position.x = PAV_CX + 0.18;
+    stationDetailGroup.add(gCenter, gDrop, gLeft, gRight);
+
+    // (b) 雙角立體鬼瓦 (Onigawara Finials)
+    const oniZ = PAV_CZ + endSign * (ROOF_TOTAL_Z * 0.5 + 0.08);
+    const oniBase = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.36, 0.14), roofTileMat);
+    oniBase.position.set(PAV_CX, ROOF_RIDGE_Y + 0.22, oniZ);
+    stationDetailGroup.add(oniBase);
+    for (const sx of [-1, 1]) {
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.26, 6), roofTileMat);
+      horn.position.set(PAV_CX + sx * 0.20, ROOF_RIDGE_Y + 0.42, oniZ);
+      horn.rotation.z = -sx * 0.42;
+      stationDetailGroup.add(horn);
+    }
+    const oniSeal = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.022, 6, 12), brassMat);
+    oniSeal.position.set(PAV_CX, ROOF_RIDGE_Y + 0.20, oniZ + endSign * 0.075);
+    stationDetailGroup.add(oniSeal);
+  }
+
+  // (c) 屋簷軒丸瓦當列 (InstancedMesh) 與半圓雨水槽＋角柱落水管
+  const capRadius = 0.075;
+  const eaveCapGeo = new THREE.CylinderGeometry(capRadius, capRadius, 0.10, 8).rotateZ(Math.PI / 2);
+  const capCountPerSide = Math.floor(ROOF_TOTAL_Z / 0.34);
+  const eaveCapInst = new THREE.InstancedMesh(eaveCapGeo, roofTileMat, capCountPerSide * 2);
+  const dmy = new THREE.Object3D();
+  let capIdx = 0;
+  for (const side of [-1, 1]) {
+    const ex = PAV_CX + side * (ROOF_SPAN_HALF - 0.04);
+    for (let i = 0; i < capCountPerSide; i++) {
+      const ez = PAV_CZ - ROOF_TOTAL_Z * 0.49 + (i / (capCountPerSide - 1)) * (ROOF_TOTAL_Z * 0.98);
+      dmy.position.set(ex, ROOF_EAVE_Y + 0.04, ez);
+      dmy.rotation.set(0, 0, -side * slopeAngle * 0.5);
+      dmy.scale.set(1, 1, 1);
+      dmy.updateMatrix();
+      eaveCapInst.setMatrixAt(capIdx++, dmy.matrix);
+    }
+    // 沿屋簷之半圓雨水導槽
+    const gutter = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.055, ROOF_TOTAL_Z + 0.08, 8, 1, true, 0, Math.PI).rotateX(Math.PI / 2),
+      castIronMat
+    );
+    gutter.position.set(ex + side * 0.06, ROOF_EAVE_Y - 0.04, PAV_CZ);
+    stationDetailGroup.add(gutter);
+  }
+  eaveCapInst.instanceMatrix.needsUpdate = true;
+  stationDetailGroup.add(eaveCapInst);
+
+  // 角柱垂直落水管
+  for (const gz of [PAV_Z_FRONT - 0.06, PAV_Z_BACK + 0.06]) {
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, WALL_H - 0.05, 8), castIronMat);
+    pipe.position.set(PAV_FRONT_X + 0.14, PLATFORM_Y + WALL_H * 0.5, gz);
+    stationDetailGroup.add(pipe);
+  }
+
+  // (d) 北山牆（Z = PAV_Z_FRONT）十字木格柵玻璃窗＋斜坡青瓦小庇雨棚＋牆腳 2 座花箱
+  {
+    const winZ = PAV_Z_FRONT + 0.065;
+    const winY = PLATFORM_Y + 1.82;
+    const winFrame = new THREE.Mesh(new THREE.BoxGeometry(1.42, 1.06, 0.07), darkTimberMat);
+    winFrame.position.set(PAV_CX, winY, winZ);
+    const winGlass = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.90, 0.04), glassWindowMat);
+    winGlass.position.set(PAV_CX, winY, winZ + 0.01);
+    stationDetailGroup.add(winFrame, winGlass);
+    for (const mx of [-0.32, 0, 0.32]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.92, 0.055), darkTimberMat);
+      bar.position.set(PAV_CX + mx, winY, winZ + 0.02);
+      stationDetailGroup.add(bar);
+    }
+    const hBar = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.04, 0.055), darkTimberMat);
+    hBar.position.set(PAV_CX, winY, winZ + 0.02);
+    stationDetailGroup.add(hBar);
+
+    // 窗上青瓦小雨庇＋左右木斜撐
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.08, 0.58), roofTileMat);
+    awning.position.set(PAV_CX, winY + 0.72, winZ + 0.24);
+    awning.rotation.x = 0.36;
+    awning.castShadow = true;
+    stationDetailGroup.add(awning);
+    for (const sx of [-0.72, 0.72]) {
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.06), darkTimberMat);
+      brace.position.set(PAV_CX + sx, winY + 0.48, winZ + 0.20);
+      brace.rotation.x = 0.65;
+      stationDetailGroup.add(brace);
+    }
+
+    // 北山牆腳 2 座木造花箱（種植繡球花與波斯菊）
+    for (const px of [PAV_CX - 0.56, PAV_CX + 0.56]) {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.28, 0.34), warmCedarMat);
+      box.position.set(px, PLATFORM_Y + 0.14, PAV_Z_FRONT + 0.26);
+      box.castShadow = true;
+      stationDetailGroup.add(box);
+      addCrossedFlowerPatch(stationDetailGroup, px - 0.16, PLATFORM_Y + 0.24, PAV_Z_FRONT + 0.26, 0.85, hydrangeaMat);
+      addCrossedFlowerPatch(stationDetailGroup, px + 0.16, PLATFORM_Y + 0.24, PAV_Z_FRONT + 0.26, 0.82, wildflowerMat);
+    }
+  }
+
+  // (e) 墨綠鑄鐵雨棚升級：頂面站縫肋條 (Standing-Seam Ribs) + 連續渦卷鏤空花邊 (Filigree Scrollwork)
+  {
+    const ribGeo = new THREE.BoxGeometry(canopyHypot + 0.26, 0.036, 0.036);
+    const ribCount = Math.floor(CANOPY_LEN / 0.56);
+    const ribInst = new THREE.InstancedMesh(ribGeo, castIronMat, ribCount);
+    for (let i = 0; i < ribCount; i++) {
+      const rz = CANOPY_Z_BACK + (i / (ribCount - 1)) * CANOPY_LEN;
+      dmy.position.set(
+        (CANOPY_BACK_X + CANOPY_FRONT_X) * 0.5,
+        (CANOPY_BACK_Y + CANOPY_FRONT_Y) * 0.5 + 0.135,
+        rz
+      );
+      dmy.rotation.set(0, 0, -canopyTilt);
+      dmy.scale.set(1, 1, 1);
+      dmy.updateMatrix();
+      ribInst.setMatrixAt(i, dmy.matrix);
+    }
+    ribInst.instanceMatrix.needsUpdate = true;
+    stationDetailGroup.add(ribInst);
+
+    // 前緣連續渦卷鏤空圓環花邊
+    const scrollCount = Math.floor(CANOPY_LEN / 0.34);
+    const scrollGeo = new THREE.TorusGeometry(0.085, 0.014, 6, 12);
+    const scrollInst = new THREE.InstancedMesh(scrollGeo, castIronMat, scrollCount);
+    for (let i = 0; i < scrollCount; i++) {
+      const sz = CANOPY_Z_BACK + 0.2 + (i / (scrollCount - 1)) * (CANOPY_LEN - 0.4);
+      dmy.position.set(CANOPY_COL_X, CANOPY_FRONT_Y - 0.19, sz);
+      dmy.rotation.set(0, Math.PI / 2, 0);
+      dmy.scale.set(1, 1, 1);
+      dmy.updateMatrix();
+      scrollInst.setMatrixAt(i, dmy.matrix);
+    }
+    scrollInst.instanceMatrix.needsUpdate = true;
+    stationDetailGroup.add(scrollInst);
+
+    // 雨棚前緣雨水導槽
+    const cGutter = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.055, CANOPY_LEN + 0.42, 8, 1, true, 0, Math.PI).rotateX(Math.PI / 2),
+      castIronMat
+    );
+    cGutter.position.set(CANOPY_FRONT_X + 0.04, CANOPY_FRONT_Y - 0.02, CANOPY_CZ);
+    stationDetailGroup.add(cGutter);
+  }
+
+  // (f) 咖啡外帶小賣部精雕：外推斜坡木庇雨棚 + 復古暖黃吊燈 + 三層原木貨架 + 月台黑板立牌
+  {
+    const kioskAwning = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.06, 3.65), warmCedarMat);
+    kioskAwning.position.set(PAV_FRONT_X + 0.28, PLATFORM_Y + 2.34, kioskCZ + 0.6);
+    kioskAwning.rotation.z = -0.34;
+    kioskAwning.castShadow = true;
+    stationDetailGroup.add(kioskAwning);
+
+    // 室內暖黃復古吊燈
+    const pendantCord = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.52, 6), castIronMat);
+    pendantCord.position.set(PAV_FRONT_X - 0.28, PLATFORM_Y + 2.32, kioskCZ + 0.5);
+    const pendantShade = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.10, 12, 1, true), brassMat);
+    pendantShade.position.set(PAV_FRONT_X - 0.28, PLATFORM_Y + 2.04, kioskCZ + 0.5);
+    const pendantBulb = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), lampBulbMat);
+    pendantBulb.position.set(PAV_FRONT_X - 0.28, PLATFORM_Y + 1.99, kioskCZ + 0.5);
+    stationDetailGroup.add(pendantCord, pendantShade, pendantBulb);
+
+    // 月台雙面復古 A-Frame 黑板立牌（置於咖啡窗旁地面，不擋通行與列車門）
+    const aFrame = new THREE.Group();
+    aFrame.position.set(PAV_FRONT_X + 0.52, PLATFORM_Y, kioskCZ - 1.55);
+    aFrame.rotation.y = 0.42;
+    const chalkMat = new THREE.MeshStandardMaterial({ color: '#263330', roughness: 0.78 });
+    for (const s of [-1, 1]) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.88, 0.54), warmCedarMat);
+      panel.position.set(s * 0.11, 0.44, 0);
+      panel.rotation.z = s * 0.18;
+      panel.castShadow = true;
+      const slate = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.68, 0.44), chalkMat);
+      slate.position.set(s * 0.11, 0.48, 0);
+      slate.rotation.z = s * 0.18;
+      aFrame.add(panel, slate);
+    }
+    stationDetailGroup.add(aFrame);
+
+    // 咖啡窗下兩座盛開繡球花木箱
+    for (const kz of [kioskCZ + 2.05, kioskCZ - 0.85]) {
+      const kBox = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.26, 0.66), warmCedarMat);
+      kBox.position.set(PAV_FRONT_X + 0.24, PLATFORM_Y + 0.13, kz);
+      kBox.castShadow = true;
+      stationDetailGroup.add(kBox);
+      addCrossedFlowerPatch(stationDetailGroup, PAV_FRONT_X + 0.24, PLATFORM_Y + 0.22, kz - 0.14, 0.82, hydrangeaMat);
+      addCrossedFlowerPatch(stationDetailGroup, PAV_FRONT_X + 0.24, PLATFORM_Y + 0.22, kz + 0.14, 0.78, wildflowerMat);
+    }
+  }
+
   // 更新函數：驅動時鐘真實走動、玻璃風鈴與花籃微風輕擺、夜間燈光亮度平滑變化
   function update(elapsed, artificialLightFactor, windStrength = 1.0) {
     // 1. 車站大鐘指針走動 (預設呈現浪漫午後 3:12 加上即時經過秒數)

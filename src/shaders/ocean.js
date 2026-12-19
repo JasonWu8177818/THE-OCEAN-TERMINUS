@@ -308,9 +308,46 @@ export function createAnimeOceanSystem() {
     }
   `;
 
-  // 近景高密度細分網格以呈現細膩微波，向外延伸覆蓋整片遼闊大洋
-  const waterGeo = new THREE.PlaneGeometry(1100, 1100, 220, 220);
-  waterGeo.rotateX(-Math.PI / 2);
+  // 高密度極座標圓盤水域幾何，嚴格貼合浮空島圓形水域邊界（Shader 本身零改動）
+  function createCircularWaterGeometry(radius = 68.5, radialSegs = 96, angularSegs = 160) {
+    const positions = [];
+    const normals = [];
+    const uvs = [];
+    const indices = [];
+
+    for (let ir = 0; ir <= radialSegs; ir++) {
+      const rFrac = ir / radialSegs;
+      const r = rFrac * radius;
+      for (let ia = 0; ia <= angularSegs; ia++) {
+        const a = (ia / angularSegs) * Math.PI * 2;
+        const x = Math.cos(a) * r;
+        const z = Math.sin(a) * r;
+        positions.push(x, 0, z);
+        normals.push(0, 1, 0);
+        uvs.push(x / (radius * 2) + 0.5, z / (radius * 2) + 0.5);
+      }
+    }
+
+    const row = angularSegs + 1;
+    for (let ir = 0; ir < radialSegs; ir++) {
+      for (let ia = 0; ia < angularSegs; ia++) {
+        const a = ir * row + ia;
+        const b = (ir + 1) * row + ia;
+        const c = (ir + 1) * row + (ia + 1);
+        const d = ir * row + (ia + 1);
+        indices.push(a, d, b, b, d, c);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    return geo;
+  }
+
+  const waterGeo = createCircularWaterGeometry(68.5, 96, 160);
 
   const waterMat = new THREE.ShaderMaterial({
     uniforms,
@@ -321,7 +358,7 @@ export function createAnimeOceanSystem() {
   });
 
   const mesh = new THREE.Mesh(waterGeo, waterMat);
-  mesh.position.y = 0.0; // 海平面基準 Y = 0.0
+  mesh.position.set(48.0, 0.0, -4.5); // 對齊浮空島中心與海平面基準 Y = 0.0
   mesh.renderOrder = 5;
 
   return { mesh, uniforms };

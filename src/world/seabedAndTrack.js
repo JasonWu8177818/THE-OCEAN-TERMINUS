@@ -1,36 +1,197 @@
 import * as THREE from 'three';
 import { enhanceAnimeMaterial } from '../core/animeShaderSetup.js';
 
+// ============================================================================
+// 圓形浮空島與閉合 C¹ 連續環島軌道常數
+// ============================================================================
+export const ISLAND_CENTER = { x: 48.0, z: -4.5 };
+export const ISLAND_RADIUS = 74.0;
+export const WATER_RADIUS = 68.5;
+export const WATERFALL_ANGLES = [-0.65, 0.72, 2.25]; // 東北、東南、西南溢流飛瀑方位角 (rad, 以島心為原點)
+
+// 4 段 C¹ 切線連續解析環道：
+// Seg 0: 西側筆直月台段 (0, -18.5) -> (0, +9.5)
+// Seg 1: 西南過渡圓弧 C1=(36, +9.5), r=36, phi: π -> BETA
+// Seg 2: 東側主大圓弧   C2=(48, -4.5), R_EAST=r+d, phi: BETA -> -BETA
+// Seg 3: 西北過渡圓弧 C3=(36, -18.5), r=36, phi: -BETA -> -π
+const Z_SEG0_START = -18.5;
+const Z_SEG0_END = 9.5;
+const L0 = Z_SEG0_END - Z_SEG0_START; // 28.0 m
+
+const R_ARC = 36.0;
+const C1 = { x: 36.0, z: Z_SEG0_END };
+const C2 = { x: ISLAND_CENTER.x, z: ISLAND_CENTER.z };
+const C3 = { x: 36.0, z: Z_SEG0_START };
+
+const D_CENTERS = Math.hypot(C2.x - C1.x, C2.z - C1.z); // sqrt(12^2 + 14^2) ≈ 18.439
+const R_EAST = R_ARC + D_CENTERS; // ≈ 54.439 m
+const BETA = Math.atan2(C1.z - C2.z, C1.x - C2.x); // ≈ 2.2794226 rad
+
+const L1 = R_ARC * (Math.PI - BETA);
+const L2 = R_EAST * (2.0 * BETA);
+const L3 = R_ARC * (Math.PI - BETA);
+
+export const TRACK_LENGTH = L0 + L1 + L2 + L3; // ≈ 338.256 m
+export const DOCK_S = -0.8 - Z_SEG0_START;    // 17.7 m，精準對應月台停靠點 (0, -0.8)
+
+export function wrapTrackS(s) {
+  let w = s % TRACK_LENGTH;
+  if (w < 0) w += TRACK_LENGTH;
+  return w;
+}
+
 /**
- * 軌道中心曲線定義：
- * 在前景與車站月台區段 (z >= -44) 保持完全筆直 (x = 0)，確保列車與月台嚴絲合縫對位；
- * 駛離月台往遠海方向 (z < -44) 後，劃出柔和優雅的海岸大弧線延伸至海天消逝點！
+ * 依據環道弧長 s (公尺) 取得嚴格 C¹ 連續的軌道位置、切線與右法線（指向環道內海側）
  */
-export function getTrackX(z) {
-  if (z >= -44.0) return 0.0;
-  const d = -44.0 - z;
-  return Math.pow(d, 1.58) * 0.0135;
-}
+export function getTrackPose(s) {
+  const ws = wrapTrackS(s);
+  let x, z, tanX, tanZ;
 
-export function getTrackSlopeX(z) {
-  if (z >= -44.0) return 0.0;
-  const d = -44.0 - z;
-  // dx/dz = -1.58 * 0.0135 * d^0.58
-  return -1.58 * 0.0135 * Math.pow(d, 0.58);
-}
+  if (ws < L0) {
+    x = 0.0;
+    z = Z_SEG0_START + ws;
+    tanX = 0.0;
+    tanZ = 1.0;
+  } else if (ws < L0 + L1) {
+    const phi = Math.PI - (ws - L0) / R_ARC;
+    x = C1.x + R_ARC * Math.cos(phi);
+    z = C1.z + R_ARC * Math.sin(phi);
+    tanX = Math.sin(phi);
+    tanZ = -Math.cos(phi);
+  } else if (ws < L0 + L1 + L2) {
+    const phi = BETA - (ws - L0 - L1) / R_EAST;
+    x = C2.x + R_EAST * Math.cos(phi);
+    z = C2.z + R_EAST * Math.sin(phi);
+    tanX = Math.sin(phi);
+    tanZ = -Math.cos(phi);
+  } else {
+    const phi = -BETA - (ws - L0 - L1 - L2) / R_ARC;
+    x = C3.x + R_ARC * Math.cos(phi);
+    z = C3.z + R_ARC * Math.sin(phi);
+    tanX = Math.sin(phi);
+    tanZ = -Math.cos(phi);
+  }
 
-export function getTrackPose(z) {
-  const x = getTrackX(z);
-  const dxdz = getTrackSlopeX(z);
-  // 當列車往 +Z (進站/前景方向) 行駛時的前進單位向量與偏航角
-  const len = Math.hypot(dxdz, 1.0);
-  const tanX = dxdz / len;
-  const tanZ = 1.0 / len;
-  // 法線向右 (+X 側，外側大海方向)
+  // 右法線：月台段 tan=(0,1) -> right=(1,0) 指向東側島心；全程恆指向環島內側水域
   const rightX = tanZ;
   const rightZ = -tanX;
   const yaw = Math.atan2(tanX, tanZ);
   return { x, z, tanX, tanZ, rightX, rightZ, yaw };
+}
+
+/**
+ * 計算任意世界點 (x, z) 至 4 段閉合環島軌道的最短距離
+ */
+export function getDistanceToTrack(x, z) {
+  // Seg 0 線段距離
+  const cz = THREE.MathUtils.clamp(z, Z_SEG0_START, Z_SEG0_END);
+  let best = Math.hypot(x, z - cz);
+
+  // Seg 1 圓弧
+  const a1 = Math.atan2(z - C1.z, x - C1.x);
+  const phi1 = a1 >= BETA && a1 <= Math.PI ? a1 : (a1 < 0 ? Math.PI : (Math.abs(a1 - BETA) < Math.abs(a1 - Math.PI) ? BETA : Math.PI));
+  const d1 = Math.hypot(x - (C1.x + R_ARC * Math.cos(phi1)), z - (C1.z + R_ARC * Math.sin(phi1)));
+  if (d1 < best) best = d1;
+
+  // Seg 2 大圓弧
+  const a2 = Math.atan2(z - C2.z, x - C2.x);
+  const phi2 = THREE.MathUtils.clamp(a2, -BETA, BETA);
+  const d2 = Math.hypot(x - (C2.x + R_EAST * Math.cos(phi2)), z - (C2.z + R_EAST * Math.sin(phi2)));
+  if (d2 < best) best = d2;
+
+  // Seg 3 圓弧
+  const a3 = Math.atan2(z - C3.z, x - C3.x);
+  const phi3 = a3 <= -BETA && a3 >= -Math.PI ? a3 : (a3 > 0 ? -Math.PI : (Math.abs(a3 + BETA) < Math.abs(a3 + Math.PI) ? -BETA : -Math.PI));
+  const d3 = Math.hypot(x - (C3.x + R_ARC * Math.cos(phi3)), z - (C3.z + R_ARC * Math.sin(phi3)));
+  if (d3 < best) best = d3;
+
+  return best;
+}
+
+function angularDiff(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/**
+ * 計算點 (x, z) 處的島嶼瀑布溢流缺口遮罩 (0=非缺口, 1=缺口中心)
+ */
+export function getWaterfallNotchMask(angle) {
+  let mask = 0.0;
+  for (const wa of WATERFALL_ANGLES) {
+    const ad = Math.abs(angularDiff(angle, wa));
+    const m = 1.0 - THREE.MathUtils.smoothstep(ad, 0.065, 0.145);
+    if (m > mask) mask = m;
+  }
+  return mask;
+}
+
+/**
+ * 統一圓形浮空島地表與海床高度查詢函式（供海床網格、周邊建築、植被樹木共用）
+ */
+export function sampleIslandGroundY(x, z) {
+  const dx = x - ISLAND_CENTER.x;
+  const dz = z - ISLAND_CENTER.z;
+  const r = Math.hypot(dx, dz);
+  const angle = Math.atan2(dz, dx);
+
+  const trackDist = getDistanceToTrack(x, z);
+
+  // 基礎淺海深度：內海中央柔和加深 (-0.46 -> -3.5m)，營造寶石青綠到深蔚藍層次
+  const lagoonDepth = THREE.MathUtils.smoothstep(trackDist, 2.5, 28.0) * (1.0 - THREE.MathUtils.smoothstep(r, 48.0, 62.0)) * 2.85;
+  let y = -0.46 - lagoonDepth;
+
+  // 環島軌道下方碎石道床微微隆起 (Y ≈ -0.25m，清澈淺水恰好浸沒枕木與鋼軌！)
+  const trackMound = Math.exp(-(trackDist * trackDist) / 3.6) * 0.22;
+  y = Math.max(y, -0.46) + trackMound;
+  if (trackDist > 6.5) {
+    y = -0.46 - lagoonDepth;
+  }
+
+  // 車站西側海岸丘陵（銜接既有擋海石牆 X = -6.75，向西延伸至島緣）
+  const westHillMaskX = THREE.MathUtils.smoothstep(-x, 6.2, 11.2);
+  const westHillMaskZ = THREE.MathUtils.smoothstep(z, -35.0, -24.0) * (1.0 - THREE.MathUtils.smoothstep(z, 18.0, 29.0));
+  const westWave = Math.sin(x * 0.16 + z * 0.12) * 0.48 + Math.cos(z * 0.19 - x * 0.14) * 0.35;
+  const westHill = westHillMaskX * westHillMaskZ * (3.15 + THREE.MathUtils.clamp((-x - 6.8) * 0.18, 0, 2.6) + westWave * 0.65);
+
+  // 外環海岸懸崖草坡堤岸 (r ∈ [62.8, 70.8])，在 3 處瀑布溢流口退讓為淺水渠
+  const notch = getWaterfallNotchMask(angle);
+  const rimRise = THREE.MathUtils.smoothstep(r, 62.2, 68.0) * (1.0 - notch);
+  const rimHeightWave = Math.sin(angle * 7.0 + 0.8) * 0.55 + Math.cos(angle * 11.0 - 1.2) * 0.32;
+  const rimTerrain = rimRise * (2.65 + rimHeightWave);
+
+  // 內海礁石中洲淺丘 (42, 16) 供黑松礁岩群紮根
+  const shoalDist = Math.hypot(x - 42.0, z - 16.0);
+  const shoalRise = Math.exp(-(shoalDist * shoalDist) / 48.0) * 1.42;
+
+  // 瀑布口處略微抬平至水線下 -0.22m，避免海床露出阻擋水流
+  const spillFloor = notch * THREE.MathUtils.smoothstep(r, 60.0, 68.5);
+  if (spillFloor > 0.01) {
+    y = THREE.MathUtils.lerp(y, -0.22, spillFloor);
+  }
+
+  // 自然水下細沙波紋
+  const sandRipple = (1.0 - Math.min(1, rimRise + westHillMaskX * westHillMaskZ)) *
+    (Math.sin(x * 1.35 + z * 0.85) * 0.018 + Math.cos(x * 0.6 - z * 1.15) * 0.014);
+
+  // 取最高地形融合
+  const landBase = Math.max(westHill, rimTerrain);
+  if (landBase > 0.02) {
+    y = Math.max(y, -0.35 + landBase);
+  }
+  if (shoalRise > 0.02) {
+    y = Math.max(y, -0.45 + shoalRise);
+  }
+
+  // 嚴格確保既有月台範圍與緊鄰軌道不被丘陵掩蓋
+  if (trackDist < 2.2) {
+    const mound = Math.exp(-(trackDist * trackDist) / 3.6) * 0.22;
+    return -0.46 + mound;
+  }
+
+  return y + sandRipple;
 }
 
 /**
@@ -104,69 +265,71 @@ export function applyUnderwaterCaustics(material, sharedUniforms, causticsStreng
 }
 
 /**
- * 建構海底地形、水下碎石道床、鵝卵石、海岸礁石、浸沒工字雙鋼軌、枕木與架空接觸網電線桿
+ * 建構圓形浮空島內海床、環形道床鵝卵石、閉合雙鋼軌、枕木與架空接觸網電線桿
  */
 export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStrengthUniform }) {
   const group = new THREE.Group();
   group.name = 'SeabedAndRailway';
 
   // =========================================================================
-  // 1. 淺海沙紋海床與左側綠意海岸斜坡地形 (Seabed & Coastal Embankment)
+  // 1. 圓形島內淺海沙紋海床、車站西側丘陵與外環草坡堤岸 (Polar Disk 70.5m)
   // =========================================================================
-  const seabedGeo = new THREE.PlaneGeometry(760, 760, 180, 180);
-  seabedGeo.rotateX(-Math.PI / 2);
-  const posAttr = seabedGeo.attributes.position;
-  const colors = new Float32Array(posAttr.count * 3);
+  const SEABED_R = 70.5;
+  const radialSegs = 96;
+  const angularSegs = 160;
+  const positions = [];
+  const uvs = [];
+  const colors = [];
+  const indices = [];
 
   const cSand = new THREE.Color('#dfd3b8');
-  const cDeepSand = new THREE.Color('#6a8fa3');
+  const cDeepSand = new THREE.Color('#5a869e');
   const cBallast = new THREE.Color('#9c968b');
-  const cGrass = new THREE.Color('#6db364');
-  const cShoreSoil = new THREE.Color('#b8ab92');
+  const cGrass = new THREE.Color('#64b05c');
+  const cShoreSoil = new THREE.Color('#b6a68a');
   const tmpCol = new THREE.Color();
 
-  for (let i = 0; i < posAttr.count; i++) {
-    const x = posAttr.getX(i);
-    const z = posAttr.getZ(i);
-    const tx = getTrackX(z);
-    const relX = x - tx; // 相對於軌道中心的橫向距離 (負值在車站左側，正值在外海右側)
+  for (let ir = 0; ir <= radialSegs; ir++) {
+    const r = (ir / radialSegs) * SEABED_R;
+    for (let ia = 0; ia <= angularSegs; ia++) {
+      const a = (ia / angularSegs) * Math.PI * 2;
+      const wx = ISLAND_CENTER.x + Math.cos(a) * r;
+      const wz = ISLAND_CENTER.z + Math.sin(a) * r;
+      const wy = sampleIslandGroundY(wx, wz);
 
-    let y = -0.46;
+      positions.push(wx, wy, wz);
+      uvs.push(wx * 0.045, wz * 0.045);
 
-    // 軌道正下方碎石道床微微隆起 (Y ≈ -0.25m，清澈淺海恰好浸沒！)
-    const trackMound = Math.exp(-(relX * relX) / 3.4) * 0.21;
-
-    // 車站後方左側收斂為優雅的海岸小半島丘陵 (避免鳥瞰時出現無限延伸的條紋綠地)
-    const hillMaskZ = THREE.MathUtils.smoothstep(z, -42, -22) * (1.0 - THREE.MathUtils.smoothstep(z, 16, 36));
-    const hillMaskX = THREE.MathUtils.smoothstep(-relX, 6.4, 15.0) * (1.0 - THREE.MathUtils.smoothstep(-relX, 34.0, 58.0));
-    const hillNoise = Math.sin(x * 0.14 + z * 0.11) * 0.45 + Math.cos(z * 0.21 - x * 0.17) * 0.3;
-    const hillHeight = hillMaskX * hillMaskZ * (2.6 + hillNoise);
-    // 左側遠方半島外回歸深海
-    const seaDropLeft = THREE.MathUtils.smoothstep(-relX, 32.0, 75.0) * 5.2;
-
-    // 向右側外海與遠方大洋逐漸加深，形成寶石青綠 -> 蔚藍 -> 深群青的自然深度梯度
-    const seaDropRight = THREE.MathUtils.smoothstep(relX, 3.0, 68.0) * 6.8;
-    const seaDropFar = THREE.MathUtils.smoothstep(-z, 45.0, 260.0) * 3.8;
-    const sandRipple = (1.0 - hillMaskX * hillMaskZ) * (Math.sin(x * 1.4 + z * 0.9) * 0.02 + Math.cos(x * 0.6 - z * 1.2) * 0.015);
-
-    y = y + trackMound + hillHeight - seaDropRight - seaDropFar - seaDropLeft + sandRipple;
-    posAttr.setY(i, y);
-
-    // 頂點色彩混合：海岸青草坡 -> 淺灘暖白細沙 -> 道床灰褐碎石 -> 深海藍灰海床
-    if (y > 0.28) {
-      tmpCol.copy(cShoreSoil).lerp(cGrass, THREE.MathUtils.clamp((y - 0.28) / 1.1, 0, 1));
-    } else {
-      tmpCol.copy(cSand);
-      const ballastBlend = Math.exp(-(relX * relX) / 2.6);
-      tmpCol.lerp(cBallast, ballastBlend * 0.65);
-      const deepBlend = THREE.MathUtils.clamp((-y - 0.8) / 5.5, 0, 1);
-      tmpCol.lerp(cDeepSand, deepBlend);
+      const trackDist = getDistanceToTrack(wx, wz);
+      if (wy > 0.24) {
+        tmpCol.copy(cShoreSoil).lerp(cGrass, THREE.MathUtils.clamp((wy - 0.24) / 0.85, 0, 1));
+      } else {
+        tmpCol.copy(cSand);
+        const ballastBlend = Math.exp(-(trackDist * trackDist) / 2.9);
+        tmpCol.lerp(cBallast, ballastBlend * 0.68);
+        const deepBlend = THREE.MathUtils.clamp((-wy - 0.65) / 3.4, 0, 1);
+        tmpCol.lerp(cDeepSand, deepBlend);
+      }
+      colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
     }
-    colors[i * 3] = tmpCol.r;
-    colors[i * 3 + 1] = tmpCol.g;
-    colors[i * 3 + 2] = tmpCol.b;
   }
-  seabedGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const row = angularSegs + 1;
+  for (let ir = 0; ir < radialSegs; ir++) {
+    for (let ia = 0; ia < angularSegs; ia++) {
+      const a = ir * row + ia;
+      const b = (ir + 1) * row + ia;
+      const c = (ir + 1) * row + (ia + 1);
+      const d = ir * row + (ia + 1);
+      indices.push(a, d, b, b, d, c);
+    }
+  }
+
+  const seabedGeo = new THREE.BufferGeometry();
+  seabedGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  seabedGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  seabedGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  seabedGeo.setIndex(indices);
   seabedGeo.computeVertexNormals();
 
   const seabedMat = new THREE.MeshStandardMaterial({
@@ -185,28 +348,25 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
   group.add(seabedMesh);
 
   // =========================================================================
-  // 2. 水下鐵道鵝卵石道床與前景海岸自然礁石群 (Instanced Pebbles & Coastal Rocks)
+  // 2. 水下鐵道鵝卵石道床 (1,400 顆 InstancedMesh 沿整圈環島軌道散佈)
   // =========================================================================
-  // 製作具雕塑切面感的二次元岩石幾何體
-  function createSculptedRockGeo(detail = 1) {
-    const g = new THREE.IcosahedronGeometry(1, detail);
+  function createPebbleGeo() {
+    const g = new THREE.IcosahedronGeometry(1, 0);
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
-      const n = Math.sin(vx * 3.1 + vy * 2.3) * 0.16 + Math.cos(vz * 3.7 - vx * 1.9) * 0.14;
-      const flattenY = vy < 0 ? 0.48 : 0.68;
-      p.setXYZ(i, vx * (1 + n), vy * flattenY * (1 + n * 0.6), vz * (1 - n * 0.7));
+      const n = Math.sin(vx * 3.1 + vy * 2.3) * 0.14 + Math.cos(vz * 3.7 - vx * 1.9) * 0.12;
+      p.setXYZ(i, vx * (1 + n), vy * (vy < 0 ? 0.45 : 0.65), vz * (1 - n * 0.6));
     }
     g.computeVertexNormals();
     return g;
   }
 
-  // (a) 水下軌道兩側豐富的圓潤鵝卵石與道床碎石 (900 顆 InstancedMesh)
-  const pebbleCount = 900;
-  const pebbleGeo = createSculptedRockGeo(0);
+  const pebbleCount = 1400;
+  const pebbleGeo = createPebbleGeo();
   const pebbleMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
-    roughness: 0.65,
+    roughness: 0.66,
     metalness: 0.05,
   });
   applyUnderwaterCaustics(pebbleMat, sharedUniforms, causticsStrengthUniform, {
@@ -218,22 +378,20 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
   const dummy = new THREE.Object3D();
   const pebblePalette = ['#a79f92', '#8a9296', '#c2b6a1', '#7b878c', '#b5a58e'];
   for (let i = 0; i < pebbleCount; i++) {
-    // 集中分佈在前景與中景軌道兩側淺水區 (z in [-48, +32])
-    const tRand = Math.pow(Math.random(), 0.75);
-    const z = 30 - tRand * 82;
-    const pose = getTrackPose(z);
-    const sideOffset = (Math.random() - 0.5) * 3.6 + (Math.random() > 0.5 ? 0.5 : -0.5) * Math.random() * 2.2;
+    const s = (i / pebbleCount) * TRACK_LENGTH + Math.random() * 0.6;
+    const pose = getTrackPose(s);
+    const sideOffset = (Math.random() - 0.5) * 3.2 + (Math.random() > 0.5 ? 0.45 : -0.45) * Math.random() * 1.6;
     const wx = pose.x + pose.rightX * sideOffset;
     const wz = pose.z + pose.rightZ * sideOffset;
-    const mound = Math.exp(-(sideOffset * sideOffset) / 3.4) * 0.21;
+    const mound = Math.exp(-(sideOffset * sideOffset) / 3.6) * 0.22;
     const wy = -0.43 + mound;
 
     const sx = 0.06 + Math.random() * 0.13;
-    const sy = sx * (0.55 + Math.random() * 0.4);
-    const sz = sx * (0.75 + Math.random() * 0.5);
+    const sy = sx * (0.52 + Math.random() * 0.35);
+    const sz = sx * (0.75 + Math.random() * 0.48);
 
     dummy.position.set(wx, wy, wz);
-    dummy.rotation.set(Math.random() * 0.4, Math.random() * Math.PI * 2, Math.random() * 0.4);
+    dummy.rotation.set(Math.random() * 0.35, Math.random() * Math.PI * 2, Math.random() * 0.35);
     dummy.scale.set(sx, sy, sz);
     dummy.updateMatrix();
     pebbleInst.setMatrixAt(i, dummy.matrix);
@@ -243,48 +401,12 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
   pebbleInst.instanceColor.needsUpdate = true;
   group.add(pebbleInst);
 
-  // (b) 淺海砂岩/礁石材質（純自然岩面，無磚塊接縫）
-  const rockGeo = createSculptedRockGeo(2);
-  const rockMat = new THREE.MeshStandardMaterial({
-    color: '#7a8079',
-    roughness: 0.86,
-    metalness: 0.03,
-  });
-  applyUnderwaterCaustics(rockMat, sharedUniforms, causticsStrengthUniform, {
-    shadowTintStrength: 0.36,
-  });
-
-  const coastalRockPlacements = [
-    // 右下前景礁石群 (如同概念圖右下角露出水面的礁石與碎石簇！)
-    { x: 4.1, y: -0.06, z: 10.6, sx: 1.05, sy: 0.55, sz: 0.85, ry: 0.5 },
-    { x: 5.3, y: -0.14, z: 9.8, sx: 0.65, sy: 0.42, sz: 0.58, ry: 1.8 },
-    { x: 5.8, y: 0.04, z: 6.2, sx: 1.35, sy: 0.72, sz: 1.05, ry: 2.4 },
-    { x: 4.5, y: -0.11, z: 4.4, sx: 0.55, sy: 0.38, sz: 0.52, ry: 0.9 },
-    // 月台橋墩前方淺水點綴礁石
-    { x: -2.4, y: -0.08, z: 8.6, sx: 0.72, sy: 0.48, sz: 0.62, ry: 1.2 },
-    { x: -2.9, y: -0.12, z: -2.5, sx: 0.58, sy: 0.4, sz: 0.5, ry: 2.7 },
-    { x: 3.8, y: -0.09, z: -7.5, sx: 0.75, sy: 0.44, sz: 0.65, ry: 0.3 },
-  ];
-  for (const r of coastalRockPlacements) {
-    const m = new THREE.Mesh(rockGeo, rockMat);
-    m.position.set(r.x, r.y, r.z);
-    m.rotation.y = r.ry;
-    m.scale.set(r.sx, r.sy, r.sz);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    group.add(m);
-  }
-
   // =========================================================================
-  // 3. 浸沒於透明淺海中的精細雙鋼軌與枕木 (Submerged Steel Rails & Sleepers)
+  // 3. 浸沒於透明淺海中的閉合環島雙鋼軌與枕木
   // =========================================================================
-  const TRACK_GAUGE_HALF = 0.58; // 左右鋼軌半軌距
-  const Z_START = 42.0;
-  const Z_END = -320.0;
-
-  // (a) 枕木 + 鐵道扣件組 (InstancedMesh，共 480 根一路延伸至遠海消逝點)
-  const sleeperCount = 480;
-  const sleeperSpacing = (Z_START - Z_END) / sleeperCount;
+  const TRACK_GAUGE_HALF = 0.58;
+  const sleeperCount = 540;
+  const sleeperSpacing = TRACK_LENGTH / sleeperCount;
   const sleeperGeo = new THREE.BoxGeometry(2.05, 0.13, 0.24);
   const sleeperMat = new THREE.MeshStandardMaterial({
     map: textures.woodMap,
@@ -309,21 +431,20 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
   sleeperInst.receiveShadow = true;
 
   for (let i = 0; i < sleeperCount; i++) {
-    const z = Z_START - i * sleeperSpacing;
-    const pose = getTrackPose(z);
-    dummy.position.set(pose.x, -0.20, pose.z); // 枕木頂面約在海面下 13.5cm，清晰通透！
+    const s = i * sleeperSpacing;
+    const pose = getTrackPose(s);
+    dummy.position.set(pose.x, -0.20, pose.z);
     dummy.rotation.set(0, pose.yaw, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     sleeperInst.setMatrixAt(i, dummy.matrix);
 
-    // 左右鋼軌扣件墊板
-    for (let s = -1; s <= 1; s += 2) {
-      const idx = i * 2 + (s === -1 ? 0 : 1);
+    for (let side = -1; side <= 1; side += 2) {
+      const idx = i * 2 + (side === -1 ? 0 : 1);
       dummy.position.set(
-        pose.x + pose.rightX * (TRACK_GAUGE_HALF * s),
+        pose.x + pose.rightX * (TRACK_GAUGE_HALF * side),
         -0.13,
-        pose.z + pose.rightZ * (TRACK_GAUGE_HALF * s)
+        pose.z + pose.rightZ * (TRACK_GAUGE_HALF * side)
       );
       dummy.rotation.set(0, pose.yaw, 0);
       dummy.updateMatrix();
@@ -334,13 +455,13 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
   clipInst.instanceMatrix.needsUpdate = true;
   group.add(sleeperInst, clipInst);
 
-  // (b) 精細工字鋼軌 (軌腰棕色防鏽 + 軌頂銀亮磨光踏面，正好位於海面微下方 Y ≈ -0.035m！)
-  function buildRailCurvePoints(sideSign) {
+  // 閉合工字雙鋼軌 (CatmullRomCurve3 closed = true)
+  function buildClosedRailCurve(sideSign) {
     const pts = [];
-    const steps = 140;
-    for (let i = 0; i <= steps; i++) {
-      const z = THREE.MathUtils.lerp(Z_START, Z_END, i / steps);
-      const pose = getTrackPose(z);
+    const steps = 240;
+    for (let i = 0; i < steps; i++) {
+      const s = (i / steps) * TRACK_LENGTH;
+      const pose = getTrackPose(s);
       pts.push(
         new THREE.Vector3(
           pose.x + pose.rightX * TRACK_GAUGE_HALF * sideSign,
@@ -349,7 +470,7 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
         )
       );
     }
-    return new THREE.CatmullRomCurve3(pts);
+    return new THREE.CatmullRomCurve3(pts, true);
   }
 
   const railWebMat = new THREE.MeshStandardMaterial({
@@ -359,7 +480,6 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
   });
   applyUnderwaterCaustics(railWebMat, sharedUniforms, causticsStrengthUniform);
 
-  // 軌頂磨光亮銀踏面：反射天空與陽光，勾勒出延伸向地平線的迷人雙軌高光線！
   const railTopMat = new THREE.MeshStandardMaterial({
     color: '#dce6ee',
     roughness: 0.22,
@@ -368,9 +488,8 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
   enhanceAnimeMaterial(railTopMat, sharedUniforms, { rimMultiplier: 1.25 });
 
   for (const sideSign of [-1, 1]) {
-    const railCurve = buildRailCurvePoints(sideSign);
-    // 軌底與軌腰
-    const webGeo = new THREE.TubeGeometry(railCurve, 220, 0.042, 6, false);
+    const railCurve = buildClosedRailCurve(sideSign);
+    const webGeo = new THREE.TubeGeometry(railCurve, 320, 0.042, 6, true);
     webGeo.scale(1.0, 1.35, 1.0);
     const webMesh = new THREE.Mesh(webGeo, railWebMat);
     webMesh.position.y = -0.088;
@@ -378,8 +497,7 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
     webMesh.receiveShadow = true;
     group.add(webMesh);
 
-    // 軌頂踏面 (剛好貼近淺海水面 Y = -0.032m，水波盪漾時隱約閃耀金屬銀光！)
-    const headGeo = new THREE.TubeGeometry(railCurve, 220, 0.032, 6, false);
+    const headGeo = new THREE.TubeGeometry(railCurve, 320, 0.032, 6, true);
     headGeo.scale(1.0, 0.62, 1.0);
     const headMesh = new THREE.Mesh(headGeo, railTopMat);
     headMesh.position.y = -0.036;
@@ -387,7 +505,7 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
   }
 
   // =========================================================================
-  // 4. 沿軌道延伸向海天盡頭的架空接觸網電線桿與雙層懸鏈電線 (Catenary System)
+  // 4. 沿整圈環島軌道內海側延伸的架空接觸網電線桿與雙層懸鏈電線 (Catenary Loop)
   // =========================================================================
   const poleMat = new THREE.MeshStandardMaterial({
     color: '#aeb8bf',
@@ -415,14 +533,17 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
     opacity: 0.78,
   });
 
-  const POLE_OFFSET_RIGHT = 2.05; // 立於軌道右側淺海中
-  const CONTACT_WIRE_Y = 4.62;    // 與電車升起的菱形集電弓頂端精確貼合
-  const MESSENGER_WIRE_Y = 5.38;  // 上方承力索基準高度
+  const POLE_OFFSET_RIGHT = 2.05; // 恆位於環島軌道內海側
+  const CONTACT_WIRE_Y = 4.62;
+  const MESSENGER_WIRE_Y = 5.38;
 
-  const poleZs = [];
-  for (let z = 24; z >= -262; z -= 22) {
-    poleZs.push(z);
+  const poleCount = 16;
+  const poleSs = [];
+  for (let i = 0; i < poleCount; i++) {
+    // 起點偏移避開車站正對停靠門中央區域
+    poleSs.push(wrapTrackS(3.2 + (i / poleCount) * TRACK_LENGTH));
   }
+  poleSs.sort((a, b) => a - b);
 
   const poleCylGeo = new THREE.CylinderGeometry(0.11, 0.145, 6.6, 12);
   const poleBaseGeo = new THREE.CylinderGeometry(0.24, 0.28, 0.9, 12);
@@ -435,9 +556,9 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
   const messengerWirePoints = [];
   const dropperSegments = [];
 
-  for (let idx = 0; idx < poleZs.length; idx++) {
-    const z = poleZs[idx];
-    const pose = getTrackPose(z);
+  for (let idx = 0; idx < poleSs.length; idx++) {
+    const s = poleSs[idx];
+    const pose = getTrackPose(s);
 
     const poleGroup = new THREE.Group();
     poleGroup.position.set(
@@ -447,14 +568,13 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
     );
     poleGroup.rotation.y = pose.yaw;
 
-    // 浸於海水中的混凝土基座與主立桿
     const base = new THREE.Mesh(poleBaseGeo, poleMat);
     base.position.y = -0.15;
     const pole = new THREE.Mesh(poleCylGeo, poleMat);
     pole.position.y = 2.95;
     pole.castShadow = true;
 
-    // 伸向軌道正上方的三角懸臂支架 (-X 方向伸回軌道中心)
+    // 懸臂從內側立桿伸回軌道上方 (-X 方向)
     const topArm = new THREE.Mesh(horizArmGeo, armMat);
     topArm.position.set(-1.12, MESSENGER_WIRE_Y, 0);
 
@@ -476,29 +596,27 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
     poleGroup.add(base, pole, topArm, lowArm, brace, ins1, ins2);
     group.add(poleGroup);
 
-    // 連接相鄰兩桿之間的接觸線、自然懸垂承力索與垂直吊弦 (Dropper Wires)
-    if (idx < poleZs.length - 1) {
-      const zNext = poleZs[idx + 1];
-      const segs = 10;
-      for (let s = 0; s <= segs; s++) {
-        if (idx > 0 && s === 0) continue;
-        const u = s / segs;
-        const zz = THREE.MathUtils.lerp(z, zNext, u);
-        const pp = getTrackPose(zz);
-        // 承力索自然拋物下垂 (Catenary Sag)
-        const sag = Math.sin(u * Math.PI) * 0.44;
-        const my = MESSENGER_WIRE_Y - 0.12 - sag;
-        const cy = CONTACT_WIRE_Y;
+    // 連接至下一桿（最後一桿無縫接回第 0 桿）
+    const sCurr = s;
+    const sNext = idx < poleSs.length - 1 ? poleSs[idx + 1] : poleSs[0] + TRACK_LENGTH;
+    const segs = 12;
+    for (let k = 0; k <= segs; k++) {
+      if (idx > 0 && k === 0) continue;
+      const u = k / segs;
+      const ss = THREE.MathUtils.lerp(sCurr, sNext, u);
+      const pp = getTrackPose(ss);
+      const sag = Math.sin(u * Math.PI) * 0.42;
+      const my = MESSENGER_WIRE_Y - 0.12 - sag;
+      const cy = CONTACT_WIRE_Y;
 
-        contactWirePoints.push(new THREE.Vector3(pp.x, cy, pp.z));
-        messengerWirePoints.push(new THREE.Vector3(pp.x, my, pp.z));
+      contactWirePoints.push(new THREE.Vector3(pp.x, cy, pp.z));
+      messengerWirePoints.push(new THREE.Vector3(pp.x, my, pp.z));
 
-        if (s > 0 && s < segs && s % 2 === 0) {
-          dropperSegments.push(
-            new THREE.Vector3(pp.x, cy, pp.z),
-            new THREE.Vector3(pp.x, my, pp.z)
-          );
-        }
+      if (k > 0 && k < segs && k % 2 === 0) {
+        dropperSegments.push(
+          new THREE.Vector3(pp.x, cy, pp.z),
+          new THREE.Vector3(pp.x, my, pp.z)
+        );
       }
     }
   }

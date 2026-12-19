@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { enhanceAnimeMaterial } from '../core/animeShaderSetup.js';
-import { getTrackPose } from './seabedAndTrack.js';
+import { getTrackPose, TRACK_LENGTH, DOCK_S, wrapTrackS } from './seabedAndTrack.js';
 
 /**
  * 雙節復古流線海上電車 (Emerald Green × Cream Ivory × Champagne Gold)
@@ -1143,24 +1143,20 @@ export function buildVintageSeaTrain({ textures, sharedUniforms, contactWireY = 
   root.add(car1, car2, bogie1F.group, bogie1R.group, bogie2F.group, bogie2R.group, bellows);
 
   // =========================================================================
-  // 列車運行狀態機與軌道曲線運動學求解器
+  // 列車沿圓形浮空島無限循環運行狀態機與軌道弧長運動學求解器
   // =========================================================================
-  const DOCK_Z = -0.8;
-  const SPAWN_Z = -138.0;
-  const DESPAWN_Z = 72.0;
-
-  let frontCarZ = -18.0;
+  let frontCarS = wrapTrackS(DOCK_S - 18.0);
   let speed = 5.4;
   let phase = 'DECELERATING';
   let phaseTimer = 0.0;
   let doorOpenRatio = 0.0;
   let controlMode = 'auto';
 
-  function placeCarOnCurve(carMesh, bogieFront, bogieRear, centerZ) {
-    const zF = centerZ + BOGIE_OFFSET;
-    const zR = centerZ - BOGIE_OFFSET;
-    const poseF = getTrackPose(zF);
-    const poseR = getTrackPose(zR);
+  function placeCarOnCurve(carMesh, bogieFront, bogieRear, centerS) {
+    const sF = wrapTrackS(centerS + BOGIE_OFFSET);
+    const sR = wrapTrackS(centerS - BOGIE_OFFSET);
+    const poseF = getTrackPose(sF);
+    const poseR = getTrackPose(sR);
 
     bogieFront.group.position.set(poseF.x, 0, poseF.z);
     bogieFront.group.rotation.y = poseF.yaw;
@@ -1180,19 +1176,18 @@ export function buildVintageSeaTrain({ textures, sharedUniforms, contactWireY = 
   function setControlMode(mode) {
     controlMode = mode;
     if (mode === 'docked') {
-      frontCarZ = DOCK_Z;
+      frontCarS = DOCK_S;
       speed = 0;
       phase = 'DOCKED';
       phaseTimer = 0;
       doorOpenRatio = 1.0;
     } else if (mode === 'cruise') {
-      if (frontCarZ > 12 || frontCarZ < -45) frontCarZ = 1.6;
       phase = 'APPROACHING';
       doorOpenRatio = 0.0;
     } else if (mode === 'summon') {
       controlMode = 'auto';
-      frontCarZ = -26.0;
-      speed = 6.5;
+      frontCarS = wrapTrackS(DOCK_S - 28.0);
+      speed = 6.8;
       phase = 'DECELERATING';
       doorOpenRatio = 0.0;
     }
@@ -1208,27 +1203,30 @@ export function buildVintageSeaTrain({ textures, sharedUniforms, contactWireY = 
       speed = 0;
       doorOpenRatio = THREE.MathUtils.lerp(doorOpenRatio, 1.0, Math.min(1, dt * 4.0));
     } else if (controlMode === 'cruise') {
-      speed = 4.2;
+      speed = 7.5;
       doorOpenRatio = THREE.MathUtils.lerp(doorOpenRatio, 0.0, Math.min(1, dt * 5.0));
-      frontCarZ += speed * dt;
-      if (frontCarZ > 32.0) frontCarZ = -48.0;
+      frontCarS = wrapTrackS(frontCarS + speed * dt);
     } else {
+      const distToDock = wrapTrackS(DOCK_S - frontCarS);
       if (phase === 'APPROACHING') {
-        speed = THREE.MathUtils.lerp(speed, 8.2, Math.min(1, dt * 1.5));
-        frontCarZ += speed * dt;
-        if (frontCarZ >= DOCK_Z - 32.0) {
+        speed = THREE.MathUtils.lerp(speed, 9.5, Math.min(1, dt * 1.4));
+        frontCarS = wrapTrackS(frontCarS + speed * dt);
+        const newDist = wrapTrackS(DOCK_S - frontCarS);
+        if (newDist <= 36.0 && newDist > 0.05) {
           phase = 'DECELERATING';
         }
       } else if (phase === 'DECELERATING') {
-        const remain = Math.max(0, DOCK_Z - frontCarZ);
-        const targetSpd = Math.min(8.2, Math.sqrt(remain * 2.15) + 0.12);
-        speed = remain < 0.03 ? 0 : targetSpd;
-        frontCarZ = Math.min(DOCK_Z, frontCarZ + speed * dt);
-        if (remain < 0.03) {
-          frontCarZ = DOCK_Z;
+        const remain = distToDock;
+        const targetSpd = Math.min(9.5, Math.sqrt(Math.max(0, remain) * 2.15) + 0.12);
+        const step = targetSpd * dt;
+        if (remain < 0.08 || step >= remain) {
+          frontCarS = DOCK_S;
           speed = 0;
           phase = 'OPENING';
           phaseTimer = 0;
+        } else {
+          speed = targetSpd;
+          frontCarS = wrapTrackS(frontCarS + step);
         }
       } else if (phase === 'OPENING') {
         speed = 0;
@@ -1242,7 +1240,7 @@ export function buildVintageSeaTrain({ textures, sharedUniforms, contactWireY = 
       } else if (phase === 'DOCKED') {
         speed = 0;
         phaseTimer += dt;
-        if (phaseTimer >= 12.5) {
+        if (phaseTimer >= 10.0) {
           phase = 'CLOSING';
           phaseTimer = 0;
         }
@@ -1257,11 +1255,10 @@ export function buildVintageSeaTrain({ textures, sharedUniforms, contactWireY = 
         }
       } else if (phase === 'DEPARTING') {
         phaseTimer += dt;
-        speed = Math.min(9.2, speed + dt * 2.2);
-        frontCarZ += speed * dt;
-        if (frontCarZ > DESPAWN_Z) {
-          frontCarZ = SPAWN_Z;
-          speed = 8.2;
+        speed = Math.min(9.5, speed + dt * 2.2);
+        frontCarS = wrapTrackS(frontCarS + speed * dt);
+        const departedDist = wrapTrackS(frontCarS - DOCK_S);
+        if (departedDist > 32.0) {
           phase = 'APPROACHING';
         }
       }
@@ -1272,9 +1269,9 @@ export function buildVintageSeaTrain({ textures, sharedUniforms, contactWireY = 
       d.mesh.position.z = d.closedZ + d.dirSign * slideDist;
     }
 
-    const rearCarZ = frontCarZ - CAR_SPACING;
-    const c1Info = placeCarOnCurve(car1, bogie1F, bogie1R, frontCarZ);
-    const c2Info = placeCarOnCurve(car2, bogie2F, bogie2R, rearCarZ);
+    const rearCarS = wrapTrackS(frontCarS - CAR_SPACING);
+    const c1Info = placeCarOnCurve(car1, bogie1F, bogie1R, frontCarS);
+    const c2Info = placeCarOnCurve(car2, bogie2F, bogie2R, rearCarS);
 
     bellows.position.set(
       (c1Info.midX + c2Info.midX) * 0.5,
@@ -1308,14 +1305,16 @@ export function buildVintageSeaTrain({ textures, sharedUniforms, contactWireY = 
     headlightLensMat.emissiveIntensity = 1.1 + artificialLightFactor * 2.8;
     headSpotLight.intensity = artificialLightFactor * 85.0;
 
-    const headPose = getTrackPose(frontCarZ + CAR_LEN * 0.5);
-    const tailPose = getTrackPose(rearCarZ - CAR_LEN * 0.5);
+    const headPose = getTrackPose(frontCarS + CAR_LEN * 0.5);
+    const tailPose = getTrackPose(rearCarS - CAR_LEN * 0.5);
     headWorldVec.set(headPose.x, 0, headPose.z);
     tailWorldVec.set(tailPose.x, 0, tailPose.z);
 
     return {
-      frontCarZ,
-      rearCarZ,
+      frontCarS,
+      rearCarS,
+      frontCarZ: headPose.z,
+      rearCarZ: tailPose.z,
       speed,
       phase,
       doorOpenRatio,
@@ -1335,7 +1334,8 @@ export function buildVintageSeaTrain({ textures, sharedUniforms, contactWireY = 
     setControlMode,
     update,
     getState: () => ({
-      frontCarZ,
+      frontCarS,
+      frontCarZ: headWorldVec.z,
       speed,
       phase,
       controlMode,

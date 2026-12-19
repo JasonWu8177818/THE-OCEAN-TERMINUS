@@ -16,6 +16,8 @@ import { buildSeabedAndRailway, getTrackPose } from './world/seabedAndTrack.js';
 import { buildCoastalStation } from './world/station.js';
 import { buildVintageSeaTrain } from './world/train.js';
 import { buildFloraAndDistantVista } from './world/floraAndVista.js';
+import { buildFloatingIsland } from './world/floatingIsland.js';
+import { buildStationSurroundings } from './world/stationSurroundings.js';
 import { createParticles } from './world/particles.js';
 import { createStationCharacters } from './world/characters.js';
 
@@ -72,8 +74,14 @@ scene.add(station.group);
 const train = buildVintageSeaTrain({ textures, sharedUniforms: shared, contactWireY: seabed.contactWireY });
 scene.add(train.group);
 
-const flora = buildFloraAndDistantVista({ textures, sharedUniforms: shared });
+const flora = buildFloraAndDistantVista({ textures, sharedUniforms: shared, causticsStrengthUniform: causticsUniform });
 scene.add(flora.group);
+
+const floatingIsland = buildFloatingIsland({ textures, sharedUniforms: shared });
+scene.add(floatingIsland.group);
+
+const stationSurroundings = buildStationSurroundings({ textures, sharedUniforms: shared, causticsStrengthUniform: causticsUniform });
+scene.add(stationSurroundings.group);
 
 const particles = createParticles(textures);
 scene.add(particles.group);
@@ -201,8 +209,8 @@ const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
 controls.minDistance = 0.6;
-controls.maxDistance = 160;
-controls.maxPolarAngle = Math.PI * 0.52;
+controls.maxDistance = 260;
+controls.maxPolarAngle = Math.PI * 0.60;
 controls.zoomToCursor = false;
 controls.target.set(2, 2.3, -8);
 
@@ -210,7 +218,7 @@ const PRESETS = {
   hero: { pos: [6.2, 2.5, 16.5], target: [-1.5, 2.1, -6], fov: 50 },
   low: { pos: [2.4, 0.5, 19], target: [0, 0.0, -34], fov: 52 },
   pavilion: { pos: [-2.4, 2.05, 5.2], target: [-5.85, 1.85, 3.18], fov: 44 },
-  aerial: { pos: [20, 30, 34], target: [-2, 0, -22], fov: 50 },
+  aerial: { pos: [48, 86, 146], target: [48, -5, -4.5], fov: 46 },
 };
 
 const SHOTS = [
@@ -218,8 +226,8 @@ const SHOTS = [
   { a: [2.2, 0.35, 16], b: [1.4, 0.4, 11], ta: [0, 0.5, -30], tb: [0, 0.8, -30], fov: 50 },
   { a: [15, 4.2, 8], b: [12, 3.4, -4], ta: [-4, 2.6, -6], tb: [-4, 2.8, -8], fov: 44 },
   { a: [-0.6, 2.4, 11], b: [-3, 3.0, 6], ta: [-7, 5.0, -1], tb: [-7, 5.6, -3], fov: 55 },
-  { a: [22, 26, 34], b: [2, 30, 14], ta: [-3, 0, -20], tb: [-3, 0, -24], fov: 50 },
-  { a: [-2.7, 2.1, 2], b: [-2.4, 2.1, -4], ta: [30, 3.2, -60], tb: [30, 3.4, -60], fov: 56 },
+  { a: [48, 88, 148], b: [122, 62, 74], ta: [48, -6, -4.5], tb: [48, -4, -4.5], fov: 46 },
+  { a: [-2.7, 2.1, 2], b: [-2.4, 2.1, -4], ta: [58, 3.8, -24], tb: [66, 4.2, -28], fov: 56 },
 ];
 const SHOT_DUR = 11;
 
@@ -524,6 +532,8 @@ function loop() {
   ocean.uniforms.uTrainSpeed.value = trainInfo.speed;
 
   station.update(elapsed, s.artificialLight, 1.0);
+  stationSurroundings.update(elapsed, s.artificialLight);
+  floatingIsland.update(elapsed, s);
   flora.update(elapsed, s.lighthouseBeam, s.fogColor);
   particles.update(dt, elapsed, s, trainInfo, camera);
   characters.update(dt, elapsed, s);
@@ -581,6 +591,6 @@ if (q.cam) {
 if (q.hide) document.body.classList.add('photo');
 for (let i = 0; i < 4; i++) { train.update(0.05, 0, atmosphere.state.artificialLight); }
 
-window.__ocean = { setMode, setAtm, train, camera, controls, scene, renderer, atmosphere };
+window.__ocean = { setMode, setAtm, train, camera, controls, scene, renderer, atmosphere, particles };
 
 renderer.setAnimationLoop(loop);
