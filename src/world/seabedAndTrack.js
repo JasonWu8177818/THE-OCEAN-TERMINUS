@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { enhanceAnimeMaterial } from '../core/animeShaderSetup.js';
+import { mergeStaticMeshesByMaterial } from '../core/optimizeGeometry.js';
 
 // ============================================================================
 // 圓形浮空島與閉合 C¹ 連續環島軌道常數
@@ -634,6 +635,9 @@ export function buildSeabedAndRailway({ textures, sharedUniforms, causticsStreng
     wireMat
   );
   group.add(contactLine, messengerLine, dropperLines);
+
+  // 無損合批 16 根電線桿靜態子件 (InstancedMesh 與 Line 會自動跳過)
+  mergeStaticMeshesByMaterial(group);
 
   return {
     group,

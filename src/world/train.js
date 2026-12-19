@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { enhanceAnimeMaterial } from '../core/animeShaderSetup.js';
 import { getTrackPose, TRACK_LENGTH, DOCK_S, wrapTrackS } from './seabedAndTrack.js';
+import { mergeStaticMeshesByMaterial } from '../core/optimizeGeometry.js';
 
 /**
  * 雙節復古流線海上電車 (Emerald Green × Cream Ivory × Champagne Gold)
@@ -1141,6 +1142,21 @@ export function buildVintageSeaTrain({ textures, sharedUniforms, contactWireY = 
   car1.add(headSpotLight, headSpotLight.target);
 
   root.add(car1, car2, bogie1F.group, bogie1R.group, bogie2F.group, bogie2R.group, bellows);
+
+  // 無損靜態網格合批：保留車門、吊環、車輪與頭燈動態，大幅減少 ~1,100 Draw Calls
+  const dynamicTrainParts = [
+    ...platformSideDoors.map((d) => d.mesh),
+    ...hangingStraps,
+    headSpotLight,
+    headSpotLight.target,
+  ];
+  mergeStaticMeshesByMaterial(car1, { exclude: dynamicTrainParts });
+  mergeStaticMeshesByMaterial(car2, { exclude: dynamicTrainParts });
+  mergeStaticMeshesByMaterial(bogie1F.group, { exclude: allWheelMeshes });
+  mergeStaticMeshesByMaterial(bogie1R.group, { exclude: allWheelMeshes });
+  mergeStaticMeshesByMaterial(bogie2F.group, { exclude: allWheelMeshes });
+  mergeStaticMeshesByMaterial(bogie2R.group, { exclude: allWheelMeshes });
+  mergeStaticMeshesByMaterial(bellows);
 
   // =========================================================================
   // 列車沿圓形浮空島無限循環運行狀態機與軌道弧長運動學求解器

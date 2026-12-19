@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { enhanceAnimeMaterial } from '../core/animeShaderSetup.js';
+import { mergeStaticMeshesByMaterial } from '../core/optimizeGeometry.js';
 import {
   ISLAND_CENTER,
   WATERFALL_ANGLES,
@@ -88,13 +89,8 @@ function createTaperedBranchGeo(points, rStart, rEnd, tubularSegs = 16, radialSe
 function createSpherizedClusterGeo(flattenY = 1.0, planeCount = 4) {
   const planes = [];
   for (let pIdx = 0; pIdx < planeCount; pIdx++) {
-    const p = new THREE.PlaneGeometry(1.0, 1.0, 2, 2);
-    const pos = p.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), y = pos.getY(i);
-      const bulge = (0.25 - (x * x + y * y) * 0.5) * 0.34;
-      pos.setZ(i, bulge);
-    }
+    // 1x1 單片幾何搭配球面化法線內插，AlphaTest 面數直接減少 75% 且視覺一致
+    const p = new THREE.PlaneGeometry(1.0, 1.0, 1, 1);
     if (pIdx < 3) {
       p.rotateY((pIdx / 3) * Math.PI);
       p.rotateZ(pIdx === 1 ? 0.22 : pIdx === 2 ? -0.22 : 0);
@@ -716,7 +712,7 @@ export function buildFloraAndDistantVista({ textures, sharedUniforms, causticsSt
     if (by > 0.65) bushSpots.push({ x: bx, y: by - 0.08, z: bz, s: 0.72 + seededRand(i * 19) * 0.85 });
   }
   const bushInst = new THREE.InstancedMesh(bushGeo, broadleafMat, bushSpots.length);
-  bushInst.castShadow = true;
+  bushInst.castShadow = false;
   bushInst.receiveShadow = true;
   bushSpots.forEach((b, i) => {
     dummy.position.set(b.x, b.y, b.z);
@@ -745,7 +741,7 @@ export function buildFloraAndDistantVista({ textures, sharedUniforms, causticsSt
     hydSpots.push([bx, bz]);
   }
   const hydInst = new THREE.InstancedMesh(hydGeo, hydrangeaMat, hydSpots.length);
-  hydInst.castShadow = true;
+  hydInst.castShadow = false;
   hydInst.receiveShadow = true;
   hydSpots.forEach(([hx, hz], i) => {
     const hy = hx > 50 ? 2.48 : Math.max(0.75, sampleIslandGroundY(hx, hz) - 0.05);
@@ -1128,8 +1124,11 @@ export function buildFloraAndDistantVista({ textures, sharedUniforms, causticsSt
   }
 
   // =========================================================================
-  // 5. 4 座遠景浮空衛星小島群
+  // 5. 4 座遠景浮空衛星小島群（統一放入 satelliteGroup 供折射 Pass 遮蔽）
   // =========================================================================
+  const satelliteGroup = new THREE.Group();
+  satelliteGroup.name = 'SatelliteIslands';
+  group.add(satelliteGroup);
   const satelliteIslands = [];
   const satConfigs = [
     { ang: -0.78, dist: 168, y: 8.5, r: 16.0, h: 28.0 },
@@ -1194,9 +1193,13 @@ export function buildFloraAndDistantVista({ textures, sharedUniforms, causticsSt
       sc.y,
       ISLAND_CENTER.z + Math.sin(sc.ang) * sc.dist
     );
-    group.add(sGroup);
+    mergeStaticMeshesByMaterial(sGroup);
+    satelliteGroup.add(sGroup);
     satelliteIslands.push({ group: sGroup, baseY: sc.y, phase: idx * 1.7 });
   });
+
+  // 無損合批所有靜態礁岩、燈塔塔身/欄杆/牛腿/石階/門廊/窗框/圓頂
+  mergeStaticMeshesByMaterial(group, { exclude: [beamPivot, satelliteGroup] });
 
   function update(elapsed, lighthouseBeamStrength = 0.0, fogColor = null) {
     beamPivot.rotation.y = elapsed * 0.42;
@@ -1211,5 +1214,5 @@ export function buildFloraAndDistantVista({ textures, sharedUniforms, causticsSt
     }
   }
 
-  return { group, update };
+  return { group, satelliteGroup, update };
 }

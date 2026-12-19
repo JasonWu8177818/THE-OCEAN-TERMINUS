@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { enhanceAnimeMaterial } from '../core/animeShaderSetup.js';
 import { applyUnderwaterCaustics, sampleIslandGroundY } from './seabedAndTrack.js';
+import { mergeStaticMeshesByMaterial } from '../core/optimizeGeometry.js';
 
 /**
  * 完善車站周邊生活敘事建築與海濱設施（嚴格不修改既有 station.js）
@@ -568,12 +569,21 @@ export function buildStationSurroundings({ textures, sharedUniforms, causticsStr
     shade.position.y = 3.16;
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), lanternGlowMat);
     bulb.position.y = 3.04;
-    const pl = new THREE.PointLight('#ffb75e', 0, 12, 1.8);
-    pl.position.y = 2.95;
-    lamp.add(pole, shade, bulb, pl);
+    lamp.add(pole, shade, bulb);
+    // 2 盞路燈保留外觀，僅南端觀景台保留 1 盞真實點光 (控制全場景 PointLight <= 4)
+    if (lz < 0) {
+      const pl = new THREE.PointLight('#ffb75e', 0, 14, 1.8);
+      pl.position.y = 2.95;
+      pl.visible = false;
+      lamp.add(pl);
+      lampLights.push(pl);
+    }
     group.add(lamp);
-    lampLights.push(pl);
   }
+
+  // 無損靜態網格合批（保留漁船整體搖曳）
+  mergeStaticMeshesByMaterial(boat);
+  mergeStaticMeshesByMaterial(group, { exclude: [boat] });
 
   function update(elapsed, artificialLight = 0.15) {
     // 木漁船隨海浪輕柔搖曳
@@ -581,10 +591,12 @@ export function buildStationSurroundings({ textures, sharedUniforms, causticsStr
     boat.rotation.z = Math.sin(elapsed * 1.1) * 0.045;
     boat.rotation.x = Math.cos(elapsed * 0.9) * 0.025;
 
-    // 夜間石燈籠、船燈與復古路燈同步亮起
+    // 夜間石燈籠、船燈與復古路燈同步亮起（白晝自動關閉點光）
     lanternGlowMat.emissiveIntensity = 0.2 + artificialLight * 2.8;
     for (const pl of lampLights) {
-      pl.intensity = artificialLight * 9.5;
+      const inten = artificialLight * 11.5;
+      pl.intensity = inten;
+      pl.visible = inten > 0.05;
     }
   }
 

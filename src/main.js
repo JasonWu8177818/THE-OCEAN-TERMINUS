@@ -35,8 +35,9 @@ try {
   $('#webglError').style.display = 'flex';
   throw e;
 }
-const PR = Math.min(window.devicePixelRatio || 1, parseFloat(params.get('pr') || '1.5'));
-renderer.setPixelRatio(PR);
+const maxPR = Math.min(window.devicePixelRatio || 1, parseFloat(params.get('pr') || '1.4'));
+let currentPR = maxPR;
+renderer.setPixelRatio(currentPR);
 renderer.setSize(innerWidth, innerHeight, false);
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.0;
@@ -157,20 +158,52 @@ function updateReflectionCamera() {
   tm.multiply(virtualCam.matrixWorldInverse);
 }
 
+let lastReflCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
+let lastReflCamQuat = new THREE.Quaternion();
+let forceReflUpdate = true;
+
 function renderWaterPasses() {
   ocean.mesh.visible = false;
-  renderer.shadowMap.needsUpdate = true;
-  // 折射 (水下場景 + 深度)
+
+  // 陰影貼圖智慧節流：行進/轉場每 2 幀更新，停靠靜止每 6 幀更新
+  const trainMoving = Math.abs(trainInfo.speed) > 0.05 || trainInfo.phase === 'OPENING' || trainInfo.phase === 'CLOSING';
+  const atmTransition = atmosphere.transitionProgress < 1.0;
+  const shadowInterval = (trainMoving || atmTransition) ? 2 : 6;
+  if (frame <= 3 || frame % shadowInterval === 0) {
+    renderer.shadowMap.needsUpdate = true;
+  }
+
+  // 1. 折射 Pass：暫時隱藏永遠不在水下的高空雲海、遠景衛星島與空中粒子
+  const prevCloudVis = floatingIsland.cloudSeaGroup.visible;
+  const prevSatVis = flora.satelliteGroup.visible;
+  const prevPartVis = particles.group.visible;
+  floatingIsland.cloudSeaGroup.visible = false;
+  flora.satelliteGroup.visible = false;
+  particles.group.visible = false;
+
   renderer.setRenderTarget(refrRT);
   renderer.clear();
   renderer.render(scene, camera);
-  // 鏡像反射
-  updateReflectionCamera();
-  renderer.clippingPlanes = [reflClip];
-  renderer.setRenderTarget(reflRT);
-  renderer.clear();
-  renderer.render(scene, virtualCam);
-  renderer.clippingPlanes = [];
+
+  floatingIsland.cloudSeaGroup.visible = prevCloudVis;
+  flora.satelliteGroup.visible = prevSatVis;
+  particles.group.visible = prevPartVis;
+
+  // 2. 鏡像反射 Pass：隔幀更新（相機大幅轉動或切換模式時立即更新）
+  const camMoved = camera.position.distanceToSquared(lastReflCamPos) > 0.04 ||
+    (1.0 - Math.abs(camera.quaternion.dot(lastReflCamQuat))) > 0.0008;
+  if (forceReflUpdate || frame <= 3 || frame % 2 === 0 || camMoved) {
+    updateReflectionCamera();
+    renderer.clippingPlanes = [reflClip];
+    renderer.setRenderTarget(reflRT);
+    renderer.clear();
+    renderer.render(scene, virtualCam);
+    renderer.clippingPlanes = [];
+    lastReflCamPos.copy(camera.position);
+    lastReflCamQuat.copy(camera.quaternion);
+    forceReflUpdate = false;
+  }
+
   renderer.setRenderTarget(null);
   ocean.mesh.visible = true;
 }
@@ -178,7 +211,7 @@ function renderWaterPasses() {
 // ---------------------------------------------------------------------
 // 後製
 // ---------------------------------------------------------------------
-const composerRT = new THREE.WebGLRenderTarget(innerWidth * PR, innerHeight * PR, { type: THREE.HalfFloatType, samples: 4 });
+const composerRT = new THREE.WebGLRenderTarget(innerWidth * currentPR, innerHeight * currentPR, { type: THREE.HalfFloatType, samples: 4 });
 const composer = new EffectComposer(renderer, composerRT);
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.4, 0.7, 0.8);
@@ -479,13 +512,19 @@ function onResize() {
   const w = innerWidth, h = innerHeight;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(currentPR);
   renderer.setSize(w, h, false);
   composer.setSize(w, h);
   bloom.resolution.set(w, h);
-  const rw = Math.max(64, Math.floor(w * PR * 0.75)), rh = Math.max(64, Math.floor(h * PR * 0.75));
+  const aspect = h > 0 ? w / h : 16 / 9;
+  const rw = Math.max(64, Math.min(960, Math.floor(w * currentPR * 0.65)));
+  const rh = Math.max(64, Math.floor(rw / aspect));
   refrRT.setSize(rw, rh);
   refrRT.depthTexture.image.width = rw; refrRT.depthTexture.image.height = rh;
-  reflRT.setSize(Math.floor(w * PR * 0.5), Math.floor(h * PR * 0.5));
+  const lrw = Math.max(64, Math.min(640, Math.floor(w * currentPR * 0.45)));
+  const lrh = Math.max(64, Math.floor(lrw / aspect));
+  reflRT.setSize(lrw, lrh);
+  forceReflUpdate = true;
 }
 addEventListener('resize', onResize);
 onResize();
@@ -496,13 +535,34 @@ onResize();
 let last = performance.now();
 let elapsed = 0;
 let frame = 0;
+let perfAccumMs = 0;
+let perfSamples = 0;
 
 function loop() {
   const now = performance.now();
-  let dt = Math.min(0.05, (now - last) / 1000);
+  const rawMs = now - last;
+  let dt = Math.min(0.05, rawMs / 1000);
   last = now;
   elapsed += dt;
   frame++;
+
+  // 動態自適應 DPR 守門員：保底 30+ FPS 且在效能充裕時自動恢復最高畫質
+  if (frame > 20) {
+    perfAccumMs += Math.min(rawMs, 200);
+    perfSamples++;
+    if (perfSamples >= 45) {
+      const avgMs = perfAccumMs / perfSamples;
+      perfAccumMs = 0;
+      perfSamples = 0;
+      if (avgMs > 34.0 && currentPR > 0.85) {
+        currentPR = Math.max(0.85, +(currentPR - 0.12).toFixed(2));
+        onResize();
+      } else if (avgMs < 22.0 && currentPR < maxPR) {
+        currentPR = Math.min(maxPR, +(currentPR + 0.10).toFixed(2));
+        onResize();
+      }
+    }
+  }
 
   if (autoCycle) {
     cycleTimer += dt;

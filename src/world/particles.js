@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getTrackPose, ISLAND_CENTER, wrapTrackS } from './seabedAndTrack.js';
+import { mergeStaticMeshesByMaterial } from '../core/optimizeGeometry.js';
 
 function rnd(a = 0, b = 1) {
   return a + Math.random() * (b - a);
@@ -263,6 +264,7 @@ export function createParticles(textures) {
     inR.add(outR);
 
     g.add(body, backMantle, head, beak, beakTip, tail, tailBand, tailBandBot, inL, inR);
+    mergeStaticMeshesByMaterial(g, { exclude: [inL, inR] });
     return { g, inL, outL, inR, outR };
   }
 

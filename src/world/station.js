@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { enhanceAnimeMaterial } from '../core/animeShaderSetup.js';
 import { applyUnderwaterCaustics } from './seabedAndTrack.js';
+import { mergeStaticMeshesByMaterial } from '../core/optimizeGeometry.js';
 
 /**
  * 「海の終駅 · THE OCEAN TERMINUS」日式海岸車站精密程式化建模
@@ -860,7 +861,7 @@ export function buildCoastalStation({ textures, sharedUniforms, causticsStrength
   // =========================================================================
   const stationLights = [];
 
-  // 雨棚下 3 盞復古黃銅玻璃吊燈
+  // 雨棚下 2 盞復古黃銅玻璃吊燈燈具 (外觀保留 3 盞，點光精簡為 2 盞覆蓋全月台以提升效能)
   for (const lz of [2.2, -5.2, -12.4]) {
     const lx = (CANOPY_COL_X + CANOPY_BACK_X) * 0.5;
     const ly = CANOPY_FRONT_Y + 0.02;
@@ -869,16 +870,21 @@ export function buildCoastalStation({ textures, sharedUniforms, causticsStrength
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 10), lampBulbMat);
     bulb.position.set(lx, ly - 0.06, lz);
     group.add(shade, bulb);
-
-    const ptLight = new THREE.PointLight('#ffbe6b', 0, 14, 1.8);
-    ptLight.position.set(lx, ly - 0.2, lz);
+  }
+  for (const lz of [1.5, -10.5]) {
+    const lx = (CANOPY_COL_X + CANOPY_BACK_X) * 0.5;
+    const ly = CANOPY_FRONT_Y - 0.18;
+    const ptLight = new THREE.PointLight('#ffbe6b', 0, 18, 1.8);
+    ptLight.position.set(lx, ly, lz);
+    ptLight.visible = false;
     group.add(ptLight);
-    stationLights.push({ light: ptLight, baseIntensity: 16 });
+    stationLights.push({ light: ptLight, baseIntensity: 20 });
   }
 
   // 咖啡小賣部溫暖室內主燈
-  const cafeLight = new THREE.PointLight('#ffa447', 0, 11, 1.8);
+  const cafeLight = new THREE.PointLight('#ffa447', 0, 12, 1.8);
   cafeLight.position.set(PAV_FRONT_X + 0.35, PLATFORM_Y + 1.85, kioskCZ + 0.5);
+  cafeLight.visible = false;
   group.add(cafeLight);
   stationLights.push({ light: cafeLight, baseIntensity: 18 });
 
@@ -1148,15 +1154,25 @@ export function buildCoastalStation({ textures, sharedUniforms, causticsStrength
       bp.rotation.x = Math.cos(elapsed * 1.1 + idx) * 0.025 * windStrength;
     });
 
-    // 3. 燈光與自發光隨時間氛圍平滑變化
+    // 3. 燈光與自發光隨時間氛圍平滑變化（白晝強度 < 0.05 自動關閉 PointLight）
     for (const sl of stationLights) {
-      sl.light.intensity = sl.baseIntensity * artificialLightFactor;
+      const inten = sl.baseIntensity * artificialLightFactor;
+      sl.light.intensity = inten;
+      sl.light.visible = inten > 0.05;
     }
     lampBulbMat.emissiveIntensity = 0.15 + artificialLightFactor * 2.6;
     signFaceMat.emissiveIntensity = 0.08 + artificialLightFactor * 0.85;
     clockFaceMat.emissiveIntensity = 0.08 + artificialLightFactor * 0.78;
     cafeGlowMat.emissiveIntensity = 0.28 + artificialLightFactor * 1.35;
   }
+
+  // 無損靜態網格合批：保留時鐘指針、風鈴與花籃動態
+  const dynamicStationParts = [
+    ...clockHands.flatMap((h) => [h.hPivot, h.mPivot, h.sPivot]),
+    ...furinPivots.map((f) => f.fRoot),
+    ...basketPivots,
+  ];
+  mergeStaticMeshesByMaterial(group, { exclude: dynamicStationParts });
 
   return {
     group,

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { enhanceAnimeMaterial } from '../core/animeShaderSetup.js';
+import { mergeStaticMeshesByMaterial } from '../core/optimizeGeometry.js';
 import {
   ISLAND_CENTER,
   ISLAND_RADIUS,
@@ -489,8 +490,14 @@ export function buildFloatingIsland({ textures, sharedUniforms }) {
       varying vec3 vLocalPos;
       void main() {
         vLocalPos = position;
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vNormalView = normalize(normalMatrix * normal);
+        vec4 instPos = vec4(position, 1.0);
+        vec3 instNormal = normal;
+        #ifdef USE_INSTANCING
+          instPos = instanceMatrix * instPos;
+          instNormal = mat3(instanceMatrix) * instNormal;
+        #endif
+        vec4 mv = modelViewMatrix * instPos;
+        vNormalView = normalize(normalMatrix * instNormal);
         vViewDir = normalize(-mv.xyz);
         gl_Position = projectionMatrix * mv;
       }
@@ -515,17 +522,31 @@ export function buildFloatingIsland({ textures, sharedUniforms }) {
 
   const puffGeo = new THREE.SphereGeometry(1, 20, 14);
   const cloudSeaGroup = new THREE.Group();
+  const cloudInst = new THREE.InstancedMesh(puffGeo, cloudSeaMat, 48);
+  const cDummy = new THREE.Object3D();
   for (let c = 0; c < 48; c++) {
     const ang = (c / 48) * Math.PI * 2 + (seededRand(c * 7) - 0.5) * 0.16;
     const dist = 62.0 + seededRand(c * 13) * 155.0;
     const cy = -31.0 - seededRand(c * 19) * 18.0;
     const sc = 18.0 + seededRand(c * 29) * 28.0;
-    const puff = new THREE.Mesh(puffGeo, cloudSeaMat);
-    puff.position.set(Math.cos(ang) * dist, cy, Math.sin(ang) * dist);
-    puff.scale.set(sc * 1.55, sc * 0.36, sc * 1.35);
-    cloudSeaGroup.add(puff);
+    cDummy.position.set(Math.cos(ang) * dist, cy, Math.sin(ang) * dist);
+    cDummy.rotation.set(0, 0, 0);
+    cDummy.scale.set(sc * 1.55, sc * 0.36, sc * 1.35);
+    cDummy.updateMatrix();
+    cloudInst.setMatrixAt(c, cDummy.matrix);
   }
+  cloudInst.instanceMatrix.needsUpdate = true;
+  cloudSeaGroup.add(cloudInst);
   group.add(cloudSeaGroup);
+
+  // 無損合批靜態崖壁、副岩柱、飛瀑
+  mergeStaticMeshesByMaterial(group, {
+    exclude: [
+      ...floaters.map((f) => f.group),
+      ...mistClusters.map((m) => m.mesh),
+      cloudSeaGroup,
+    ],
+  });
 
   // =========================================================================
   // 每幀動態更新：瀑布水流捲動、水霧浮動、碎岩漂浮、雲海色溫同步
@@ -548,5 +569,5 @@ export function buildFloatingIsland({ textures, sharedUniforms }) {
     cloudSeaGroup.rotation.y = elapsed * 0.008;
   }
 
-  return { group, update };
+  return { group, cloudSeaGroup, update };
 }
